@@ -85,13 +85,50 @@
   background: transparent;
 }
 
-/* 群聊气泡 */
+/* 纸色只用于群聊，控件沿用界面字体。 */
+:root:not(.dark) .chat-surface {
+  --primary: 215 65% 32%;
+  --ring: var(--primary);
+  --muted-foreground: 215 14% 35%;
+  --background: 42 38% 97%;
+  --foreground: 217 23% 16%;
+  --card-foreground: 217 23% 16%;
+  --muted: 38 22% 89%;
+  --accent: 212 36% 90%;
+  --border: 37 15% 82%;
+  --input: 37 15% 78%;
+}
+
+.dark .chat-surface {
+  --primary: 213 85% 78%;
+  --ring: var(--primary);
+  --muted-foreground: 215 20% 75%;
+}
+
+.room-title {
+  font-family: Georgia, 'Songti SC', 'Noto Serif CJK SC', SimSun, serif;
+  letter-spacing: 0.035em;
+}
+
+.bubble-other,
 .bubble-own {
-  border-radius: 14px 14px 4px 14px;
+  max-inline-size: min(100%, 42em);
+  border-radius: 0.5rem;
 }
 
 .bubble-other {
-  border-radius: 14px 14px 14px 4px;
+  border-inline-start-color: hsl(var(--primary) / 0.45);
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+}
+
+.bubble-own {
+  border-end-end-radius: 0.125rem;
+}
+
+.mention-chip:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
 }
 
 /* 正在输入的小点 */

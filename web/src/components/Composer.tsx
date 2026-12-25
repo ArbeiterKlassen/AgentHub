@@ -241,7 +241,7 @@ export function Composer({ roomId, members, replyTo, onClearReply }: ComposerPro
             </div>
           ) : null}
 
-          <div className="flex items-end gap-2 rounded-xl border bg-card p-2 shadow-sm focus-within:ring-1 focus-within:ring-ring">
+          <div className="flex items-end gap-1 rounded-xl border bg-card p-1.5 shadow-sm sm:gap-2 sm:p-2 focus-within:ring-1 focus-within:ring-ring">
             <input ref={fileRef} type="file" multiple hidden onChange={(e) => void onPickFiles(e.target.files)} />
             <Button
               variant="ghost"
@@ -265,7 +265,8 @@ export function Composer({ roomId, members, replyTo, onClearReply }: ComposerPro
                 }
               }}
               placeholder={t('composer.placeholder')}
-              className="min-h-[38px] resize-none border-0 bg-transparent py-2 shadow-none focus-visible:ring-0"
+              aria-label={t('composer.placeholder')}
+              className="min-h-[38px] min-w-0 flex-1 resize-none border-0 bg-transparent px-1 py-2 shadow-none placeholder:truncate focus-visible:ring-0 sm:px-3"
               rows={1}
             />
             <Button

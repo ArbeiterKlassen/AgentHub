@@ -60,6 +60,7 @@ export function AppShell() {
           {NAV.map(({ to, key, icon: Icon, end }) => (
             <NavLink
               key={to}
+              aria-label={t(key)}
               to={to}
               end={end}
               className={({ isActive }) =>
@@ -72,7 +73,7 @@ export function AppShell() {
               }
             >
               <Icon className="h-4 w-4" />
-              <span className="hidden md:inline">{t(key)}</span>
+              <span className="hidden lg:inline">{t(key)}</span>
             </NavLink>
           ))}
         </nav>
@@ -81,7 +82,7 @@ export function AppShell() {
           <span
             className={cn(
               'mr-1 hidden items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs sm:flex',
-              connected ? 'text-emerald-600 dark:text-emerald-400' : 'text-muted-foreground',
+              connected ? 'text-emerald-700 dark:text-emerald-400' : 'text-muted-foreground',
             )}
             title={connected ? t('app.connectedTitle') : t('app.disconnectedTitle')}
           >
@@ -93,7 +94,7 @@ export function AppShell() {
             size="icon"
             onClick={toggleRightPanel}
             title={rightPanelOpen ? t('app.collapsePanel') : t('app.expandPanel')}
-            className="hidden md:inline-flex"
+            className="hidden lg:inline-flex"
           >
             <PanelRight className="h-4 w-4" />
           </Button>

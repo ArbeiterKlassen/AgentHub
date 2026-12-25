@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Hash, KeyRound, Loader2, Menu, Pause, Play, Plus, Search, StopCircle, Upload, Users } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import * as Dialog from '@radix-ui/react-dialog';
+import { Hash, KeyRound, Loader2, Menu, PanelRight, Pause, Play, Plus, Search, StopCircle, Upload, Users } from 'lucide-react';
 import { apiClient } from '@/lib/api';
 import { useChatStore } from '@/stores/chat';
 import { useSessionStore } from '@/stores/session';
@@ -19,6 +20,43 @@ import { cn } from '@/lib/utils';
 import { useI18n } from '@/lib/i18n';
 import { log } from '@/lib/logger';
 import type { ChatMessage } from '@/lib/types';
+
+function Drawer({ side, title, onOpenChange, children }: {
+  side: 'left' | 'right';
+  title: string;
+  onOpenChange: (open: boolean) => void;
+  children: React.ReactNode;
+}) {
+  const opener = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    // Unmount the focus trap when its desktop equivalent becomes visible.
+    const wide = window.matchMedia(side === 'left' ? '(min-width: 768px)' : '(min-width: 1024px)');
+    const onResize = () => { if (wide.matches) onOpenChange(false); };
+    onResize();
+    wide.addEventListener('change', onResize);
+    return () => wide.removeEventListener('change', onResize);
+  }, [side, onOpenChange]);
+  return (
+    <Dialog.Root open onOpenChange={onOpenChange}>
+      <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50" />
+      <Dialog.Content
+        aria-describedby={undefined}
+        className={cn('fixed inset-y-0 z-50 bg-background shadow-xl',
+          side === 'left' ? 'left-0 w-[82%] max-w-xs' : 'right-0 w-[90%] max-w-sm')}
+        onOpenAutoFocus={() => {
+          opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          if (!document.querySelector('[role="dialog"][data-state="open"]')) opener.current?.focus();
+        }}
+      >
+        <Dialog.Title className="sr-only">{title}</Dialog.Title>
+        {children}
+      </Dialog.Content>
+    </Dialog.Root>
+  );
+}
 
 export function ChatPage() {
   useRealtime();
@@ -93,7 +131,7 @@ export function ChatPage() {
 
   return (
     <div
-      className="flex h-full"
+      className="chat-surface flex h-full bg-background text-foreground"
       onDragOver={(e) => {
         e.preventDefault();
         setDragging(true);
@@ -133,7 +171,7 @@ export function ChatPage() {
               </Button>
               <div className="min-w-0 flex-1 px-1">
                 <div className="flex items-center gap-1.5">
-                  <span className="truncate text-sm font-semibold">{room?.name ?? t('common.room')}</span>
+                  <span className="room-title truncate text-base font-semibold">{room?.name ?? t('common.room')}</span>
                   {room?.paused && <Pause className="h-3 w-3 shrink-0 text-amber-500" />}
                   {roomTyping.length > 0 && <Loader2 className="h-3 w-3 shrink-0 animate-spin text-primary" />}
                 </div>
@@ -152,7 +190,7 @@ export function ChatPage() {
             <div className="hidden h-14 shrink-0 items-center gap-3 border-b px-4 md:flex">
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
-                  <h2 className="truncate font-semibold">{room?.name ?? t('common.room')}</h2>
+                  <h2 className="room-title truncate text-lg font-semibold">{room?.name ?? t('common.room')}</h2>
                   {room?.paused && (
                     <span className="flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] text-amber-700 dark:text-amber-400">
                       <Pause className="h-2.5 w-2.5" />
@@ -173,7 +211,7 @@ export function ChatPage() {
               </div>
 
               <div className="ml-auto flex items-center gap-1.5">
-                <div className="mr-1 hidden items-center lg:flex">
+                <div className="mr-1 hidden items-center xl:flex">
                   {roomMembers.slice(0, 5).map((member) => (
                     <Avatar key={member.tag} member={member} size="sm" className="-ml-1.5 first:ml-0" showPresence online={member.online} />
                   ))}
@@ -188,6 +226,15 @@ export function ChatPage() {
                   onClick={() => setSearchOpen(true)}
                 >
                   <Search className="h-3.5 w-3.5" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="lg:hidden"
+                  title={t('chat.panelTitle')}
+                  onClick={() => setPanelDrawerOpen(true)}
+                >
+                  <PanelRight className="h-4 w-4" />
                 </Button>
                 <Button variant="outline" size="sm" onClick={() => setAddMemberOpen(true)}>
                   <Users className="mr-1 h-3.5 w-3.5" />
@@ -247,7 +294,9 @@ export function ChatPage() {
             />
 
             <AddMemberDialog open={addMemberOpen} onOpenChange={setAddMemberOpen} roomId={activeRoomId} />
-            <SearchDialog open={searchOpen} onOpenChange={setSearchOpen} roomId={activeRoomId} />
+            {searchOpen && (
+              <SearchDialog key={activeRoomId} open onOpenChange={setSearchOpen} roomId={activeRoomId} />
+            )}
           </>
         )}
 
@@ -261,44 +310,28 @@ export function ChatPage() {
         )}
       </main>
 
-      <div className={cn('hidden md:block', !rightPanelOpen && 'md:hidden')}>
+      <div className={cn('hidden lg:block', !rightPanelOpen && 'lg:hidden')}>
         <RightPanel onAddMember={() => setAddMemberOpen(true)} />
       </div>
 
       {/* 手机端抽屉：房间列表 */}
       {roomDrawerOpen && (
-        <div className="fixed inset-0 z-50 md:hidden">
-          <button
-            type="button"
-            className="absolute inset-0 bg-black/50"
-            onClick={() => setRoomDrawerOpen(false)}
-            aria-label={t('chat.closeRoomList')}
-          />
-          <div className="absolute inset-y-0 left-0 w-[82%] max-w-xs bg-background shadow-xl">
-            <RoomList onNavigate={() => setRoomDrawerOpen(false)} />
-          </div>
-        </div>
+        <Drawer side="left" title={t('chat.roomList')} onOpenChange={setRoomDrawerOpen}>
+          <RoomList onNavigate={() => setRoomDrawerOpen(false)} />
+        </Drawer>
       )}
 
-      {/* 手机端抽屉：成员 / 文件 / AI 面板 */}
+      {/* 手机与平板抽屉：成员 / 文件 / AI 面板 */}
       {panelDrawerOpen && (
-        <div className="fixed inset-0 z-50 md:hidden">
-          <button
-            type="button"
-            className="absolute inset-0 bg-black/50"
-            onClick={() => setPanelDrawerOpen(false)}
-            aria-label={t('chat.closePanel')}
+        <Drawer side="right" title={t('chat.panelTitle')} onOpenChange={setPanelDrawerOpen}>
+          <RightPanel
+            onClose={() => setPanelDrawerOpen(false)}
+            onAddMember={() => {
+              setPanelDrawerOpen(false);
+              setAddMemberOpen(true);
+            }}
           />
-          <div className="absolute inset-y-0 right-0 w-[90%] max-w-sm bg-background shadow-xl">
-            <RightPanel
-              onClose={() => setPanelDrawerOpen(false)}
-              onAddMember={() => {
-                setPanelDrawerOpen(false);
-                setAddMemberOpen(true);
-              }}
-            />
-          </div>
-        </div>
+        </Drawer>
       )}
     </div>
   );

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import * as Dialog from '@radix-ui/react-dialog';
 import { CornerUpLeft, Download, Loader2, Search } from 'lucide-react';
 import { downloadRoomExport } from '@/lib/api';
 import { useSessionStore } from '@/stores/session';
@@ -30,38 +31,36 @@ export function SearchDialog({ open, onOpenChange, roomId }: SearchDialogProps) 
   const members = useChatStore((s) => (roomId ? (s.members[roomId] ?? []) : []));
   const pushToast = useUiStore((s) => s.pushToast);
   const server = useSessionStore((s) => s.server);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
 
   const room = useChatStore((s) => s.rooms.find((r) => r.id === roomId));
   const memberByTag = useMemo(() => new Map(members.map((m) => [m.tag, m])), [members]);
 
   useEffect(() => {
-    if (open) {
-      setError(null);
-      window.setTimeout(() => inputRef.current?.focus(), 50);
-    }
-  }, [open]);
-
-  useEffect(() => {
     if (!open || !roomId) return;
     const trimmed = query.trim();
+    setError(null);
+    setHits(null);
     if (!trimmed) {
-      setHits(null);
       setBusy(false);
       return;
     }
+    let active = true;
     setBusy(true);
-    setError(null);
     const timer = window.setTimeout(() => {
       searchMessages(roomId, trimmed)
-        .then((list) => setHits(list))
+        .then((list) => { if (active) setHits(list); })
         .catch((err: unknown) => {
+          if (!active) return;
           setHits([]);
           setError(err instanceof Error ? err.message : String(err));
         })
-        .finally(() => setBusy(false));
+        .finally(() => { if (active) setBusy(false); });
     }, 280);
-    return () => window.clearTimeout(timer);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
   }, [open, roomId, query, searchMessages]);
 
   if (!open || !roomId) return null;
@@ -90,22 +89,28 @@ export function SearchDialog({ open, onOpenChange, roomId }: SearchDialogProps) 
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 p-4 pt-[8vh]">
-      <button
-        type="button"
-        className="absolute inset-0"
-        aria-label={t('dialog.search.close')}
-        onClick={() => onOpenChange(false)}
-      />
-      <div className="relative flex max-h-[76vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border bg-background shadow-xl">
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50" />
+      <Dialog.Content
+        aria-describedby={undefined}
+        className="fixed left-1/2 top-[8vh] z-50 flex max-h-[76vh] w-[calc(100%-2rem)] max-w-2xl -translate-x-1/2 flex-col overflow-hidden rounded-xl border bg-background shadow-xl"
+        onOpenAutoFocus={() => {
+          opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          opener.current?.focus();
+        }}
+      >
+        <Dialog.Title className="sr-only">{t('chat.searchTitle')}</Dialog.Title>
         <div className="flex items-center gap-2 border-b px-3 py-2.5">
           <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
           <Input
-            ref={inputRef}
+            aria-label={t('chat.searchTitle')}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t('dialog.search.placeholder', { room: room?.name ?? t('dialog.search.thisRoom') })}
-            className="border-0 px-0 shadow-none focus-visible:ring-0"
+            className="min-w-0 border-0 px-1 shadow-none"
           />
           {busy && <Loader2 className="h-4 w-4 shrink-0 animate-spin text-muted-foreground" />}
           <Button variant="ghost" size="sm" className="h-7 shrink-0 px-2 text-xs" onClick={() => onOpenChange(false)}>
@@ -113,9 +118,9 @@ export function SearchDialog({ open, onOpenChange, roomId }: SearchDialogProps) 
           </Button>
         </div>
 
-        <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto p-2">
+        <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto p-2" aria-live="polite" aria-busy={busy}>
           {error && <p className="p-4 text-sm text-destructive">{error}</p>}
-          {!error && hits === null && (
+          {!error && !busy && hits === null && (
             <p className="p-4 text-sm text-muted-foreground">{t('dialog.search.hint')}</p>
           )}
           {!error && hits?.length === 0 && !busy && (
@@ -125,7 +130,7 @@ export function SearchDialog({ open, onOpenChange, roomId }: SearchDialogProps) 
             const member = memberByTag.get(message.senderTag);
             return (
               <div key={message.id} className="mb-1.5 rounded-lg border bg-card p-2.5">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   {member ? (
                     <Avatar member={member} size="sm" />
                   ) : (
@@ -139,7 +144,7 @@ export function SearchDialog({ open, onOpenChange, roomId }: SearchDialogProps) 
                     {t('dialog.search.jump')}
                   </Button>
                 </div>
-                <p className="mt-1.5 line-clamp-4 whitespace-pre-wrap break-words text-sm">{message.text}</p>
+                <p className="mt-1.5 line-clamp-4 whitespace-pre-wrap [overflow-wrap:anywhere] text-sm">{message.text}</p>
               </div>
             );
           })}
@@ -159,7 +164,7 @@ export function SearchDialog({ open, onOpenChange, roomId }: SearchDialogProps) 
             {query.trim() ? t('dialog.search.exportFiltered') : t('dialog.search.exportLimit')}
           </span>
         </div>
-      </div>
-    </div>
+      </Dialog.Content>
+    </Dialog.Root>
   );
 }

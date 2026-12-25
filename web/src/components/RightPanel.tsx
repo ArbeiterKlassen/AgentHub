@@ -111,10 +111,10 @@ const { members, files, loadingRoom, typing } = useChatStore();
   };
 
   return (
-    <aside className="flex h-full w-full shrink-0 flex-col border-l bg-muted/20 md:w-80">
+    <aside className="flex h-full w-full shrink-0 flex-col border-l bg-muted/20 lg:w-80">
       <div className="flex items-center gap-2 border-b px-3 py-2">
         {onClose && (
-          <Button variant="ghost" size="icon" className="h-8 w-8 md:hidden" onClick={onClose} title={t('common.close')}>
+          <Button variant="ghost" size="icon" className="h-8 w-8 lg:hidden" onClick={onClose} title={t('common.close')}>
             <X className="h-4 w-4" />
           </Button>
         )}

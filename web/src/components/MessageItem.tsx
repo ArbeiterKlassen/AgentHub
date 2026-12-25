@@ -120,11 +120,11 @@ export function MessageItem({ message, members, files, replyTo, onReply, onDelet
   };
 
   return (
-    <div className={cn('group flex gap-6 px-4 py-1.5', isOwn ? 'flex-row-reverse' : 'flex-row')}>
+    <div className={cn('group flex gap-2 px-3 py-1.5 sm:gap-3 sm:px-4', isOwn ? 'flex-row-reverse' : 'flex-row')}>
       <Avatar member={sender ?? { nickname: message.senderNickname, avatar: '', color: '#64748b', kind: 'human' }} />
 
       <div className={cn('flex min-w-0 max-w-[86%] flex-col gap-1 md:max-w-[76%]', isOwn ? 'items-end' : 'items-start')}>
-        <div className={cn('flex items-center gap-1.5 text-[11px] text-muted-foreground', isOwn && 'flex-row-reverse')}>
+        <div className={cn('flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 break-all text-xs tabular-nums text-muted-foreground', isOwn && 'flex-row-reverse')}>
           <span className="font-medium text-foreground/80">{message.senderNickname}</span>
           <span>@{message.senderTag}</span>
           {sender?.kind === 'agent' && (
@@ -164,10 +164,10 @@ export function MessageItem({ message, members, files, replyTo, onReply, onDelet
 
         <div
           className={cn(
-            'animate-bubble-in whitespace-pre-wrap break-words px-3.5 py-2 text-sm leading-relaxed shadow-sm',
+            'animate-bubble-in max-w-full whitespace-pre-wrap [overflow-wrap:anywhere] px-3 py-2 text-[15px] leading-6',
             isOwn
               ? 'bubble-own bg-primary text-primary-foreground'
-              : 'bubble-other border bg-card text-card-foreground',
+              : 'bubble-other border-l-2 bg-card text-card-foreground',
           )}
         >
             <MentionText text={displayText} onMention={(tag) => insertToComposer(`@${tag} `)} />
@@ -235,7 +235,7 @@ export function MessageItem({ message, members, files, replyTo, onReply, onDelet
         {/* 触屏没有 hover：小屏常显操作条，桌面端才做悬停显示 */}
         <div
           className={cn(
-            'flex items-center gap-0.5 transition-opacity md:opacity-0 md:group-hover:opacity-100',
+            'flex max-w-full flex-wrap items-center gap-0.5 text-muted-foreground [@media(hover:hover)]:md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100',
             isOwn && 'flex-row-reverse',
           )}
         >
