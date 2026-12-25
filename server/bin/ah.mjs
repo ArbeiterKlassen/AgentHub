@@ -1389,6 +1389,26 @@ function runLocalAdapter(adapter, promptText, { cwd }) {
   });
 }
 
+// Only retry the read for this trigger. Never repeat a model call, reply or run report here.
+async function fetchEdgePrompt(room, tag, trigger) {
+  const uri = `/api/rooms/${encodeURIComponent(room)}/agents/${tag}/prompt?trigger=${trigger}`;
+  for (let attempt = 1; ; attempt++) {
+    let result;
+    try {
+      result = await requestSoft(uri);
+    } catch (error) {
+      // The response can still time out or disconnect while res.text() reads the body.
+      if (!(error instanceof TypeError) && !['AbortError', 'TimeoutError'].includes(error?.name)) throw error;
+      result = { ok: false, status: null, error: error.message };
+    }
+    const status = result.status;
+    const transient = status == null || status === '超时' || status === 408 || status === 429
+      || (status >= 500 && status < 600);
+    if (result.ok || !transient || attempt >= 3) return result;
+    await new Promise(resolve => setTimeout(resolve, attempt * 1000));
+  }
+}
+
 async function cmdAgentRun() {
   const tag = String(FLAGS.tag ?? CONFIG.tag ?? '').replace(/^@/, '');
   if (!tag) die('用法：ah agent run --tag codex-1 [--room general] [--all] [--once]');
@@ -1435,15 +1455,14 @@ async function cmdAgentRun() {
       fails = 0;
     }
     for (const message of res.data.messages ?? []) {
-      lastId = Math.max(lastId, message.id);
-      if (message.senderKind === 'system') continue;
-      if (message.senderTag === tag) continue;
       const mentioned = (message.mentions ?? []).includes(tag);
-      if (!mentioned && !FLAGS.all) continue;
+      if (message.senderKind === 'system' || message.senderTag === tag || (!mentioned && !FLAGS.all)) {
+        lastId = Math.max(lastId, message.id);
+        continue;
+      }
       if (!JSON_OUT) out(dim(`→ 被唤醒：${fmtMessage(message)}`));
-      const preparedRes = await requestSoft(
-        `/api/rooms/${encodeURIComponent(room)}/agents/${tag}/prompt?trigger=${message.id}`,
-      );
+      const preparedRes = await fetchEdgePrompt(room, tag, message.id);
+      lastId = Math.max(lastId, message.id);
       if (!preparedRes.ok) {
         // 拿不到提示词（例如消息刚被删、房间刚被解散）就跳过这一条，别把值班循环带走
         process.stderr.write(red(`✗ 取提示词失败（#${message.id}）：${preparedRes.status ?? '网络错误'} ${preparedRes.error}\n`));
