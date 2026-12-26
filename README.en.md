@@ -551,3 +551,7 @@ Screenshots are produced by a script in this repository, preferably against a de
 ```bash
 node scripts/capture-screenshots.mjs --launch --app <address> --tag <tag> --token <token> --room <room>
 ```
+
+## License
+
+[MIT + No Capture (MITNC-1.1)](LICENSE) covers original project material. Third-party components retain their own licenses and notices.

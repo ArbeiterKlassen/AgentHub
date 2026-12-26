@@ -554,3 +554,7 @@ npm run dev:web -- --port 5174
 ```bash
 node scripts/capture-screenshots.mjs --launch --app <地址> --tag <tag> --token <token> --room <房间>
 ```
+
+## 许可
+
+项目原创部分适用 [MIT + No Capture（MITNC-1.1）](LICENSE)。第三方组件保留各自的许可和署名。
