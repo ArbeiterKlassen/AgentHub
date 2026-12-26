@@ -16,7 +16,7 @@ async function readView() {
   return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
 }
 
-function check(view, room, scope, pin) {
+function check(view, room, scope, pin, requireApproved) {
   if (typeof view?.room?.id !== 'string' || !view.room.id || !Array.isArray(view.scopes)) return 'invalid-view';
   if (view.room.id !== room) return 'wrong-room';
   const byScope = new Map();
@@ -53,12 +53,26 @@ function check(view, room, scope, pin) {
       (active.explicitStatus ?? null) !== (active.data.status ?? null) ||
       active.supersededBy !== null || active.explicitSupersededBy != null ||
       active.data.supersededBy != null) return 'invalid-view';
-  return active.id === pin ? 'current' : 'different-id';
+  if (active.id !== pin) return 'different-id';
+  if (requireApproved) {
+    const r = active.review;
+    if (r?.state !== 'approved') return 'not-approved';
+    const actors = [active.sender,r.reviewer,r.approver];
+    if (!Number.isSafeInteger(r.revision) || r.revision<1 || !Array.isArray(r.openChallenges) || r.openChallenges.length ||
+        actors.some(s=>typeof s!=='string' || !s.trim()) || new Set(actors).size!==3 ||
+        active.evidenceState!=='verified' || !Array.isArray(r.rerunEvidence) ||
+        r.rerunEvidence.length!==active.evidence.length ||
+        r.rerunEvidence.some((f,i)=>typeof f?.id!=='string' || !f.id || !Number.isSafeInteger(f.version) || f.version<1 ||
+          active.evidence.some(p=>p.id===f.id) || f.sha256!==active.evidence[i].sha256) ||
+        new Set(r.rerunEvidence.map(f=>f.id)).size!==r.rerunEvidence.length) return 'invalid-view';
+  }
+  return 'current';
 }
 
-const [room, scope, rawId] = process.argv.slice(2);
+const [room, scope, rawId, mode] = process.argv.slice(2);
 let result = 'invalid-arguments';
-if (process.argv.length === 5 && room?.trim() && scope?.trim() && /^[1-9]\d*$/.test(rawId) &&
+if ((process.argv.length === 5 || (process.argv.length===6 && mode==='--require-approved')) &&
+    room?.trim() && scope?.trim() && /^[1-9]\d*$/.test(rawId) &&
     Number.isSafeInteger(Number(rawId))) {
   let view;
   try {
@@ -66,7 +80,7 @@ if (process.argv.length === 5 && room?.trim() && scope?.trim() && /^[1-9]\d*$/.t
   } catch {
     // An empty pipe, failed upstream command or malformed JSON must never pass.
   }
-  result = check(view, room, scope, Number(rawId));
+  result = check(view, room, scope, Number(rawId), mode==='--require-approved');
 }
 console.log(JSON.stringify({ result }));
 process.exitCode = result === 'current' ? 0 : result.startsWith('invalid-') ? 2 : 1;

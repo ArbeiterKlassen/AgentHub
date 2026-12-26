@@ -6,10 +6,23 @@
 
 SQLite 首次运行增量建立 ruling_bindings 与 ruling_tombstones。前者在提交时固定认证账号、账号创建时间和附件摘要，附着在消息上，随消息删除。后者由删除触发器在同一事务内生成，保留房间、议题、编号和删除时间。整房删除会清理记录。议题应使用稳定短标签，避免写入敏感正文。已经在旧版删掉的撤回消息无法重建，应在升级前另行核实历史引用。
 
+签认模块另建 ruling_reviews 及其索引、反例与退群触发器。事件按 revision 递增，附着在裁定上，整条裁定删除时级联清理。反例消息本身删除时保留针对该裁定的阻断事件与反例编号。签认表仅记录操作类型、标识、时刻和复核附件摘要，不复制消息正文、凭据、附件内容或模型提示。启用该模块不修改成员权限。
+
+## 签认流程
+
+1. 从可信服务重新查询房间、议题和裁定编号。active 为 null 时停止。读取 active.review，旧服务未提供该字段以及 legacy、unbound 均不能签认。历史数据需要按现行要求重新提交并核对。
+2. 作者通过真实账号提交含证据的裁定。独立复核者从约定输入复跑，以本人账号将可逐字节比对的结果文件另行上传到同一房间，按 active.evidence 顺序列出新 ID。避免用带本次时间戳、随机排序或非确定性浮点尾差的文件做逐字节比对。无法逐字节比对的工作保留为待核，不能把复制原件当作独立复跑。
+3. 复核者向 `POST /api/rooms/:room/rulings/:id/review` 提交 `{"action":"verify","expectedRevision":0,"rerunFileIds":["f_example"]}`。验证发送者、原件和复跑件的版本、房间、上传时间、上传账号、当前字节摘要及各自 ID。通过后为 reviewed。
+4. 一位不同于作者和复核者、具有人类账号的在房群主或管理员核对复跑记录和风险，重新读取状态，再在同一路径提交 `{"action":"approve","expectedRevision":7}`。7 仅为示例，必须用最新 review.revision。409 时重新核对，不自动改版本重试。签署后的状态是 approved。要撤销签认，将 action 换为 revoke，后续需要重新复跑签认。上述操作不自动推送、投稿或授予其他权限。
+5. 本房间消息 `data: {"kind":"counterexample","target":123}` 指向裁定的消息编号时阻断签认，状态为 blocked。反例删除后仍阻断，须由独立人类群主或管理员逐条核对并提交 `{"action":"resolve","expectedRevision":8,"challengeId":456}`，其中 456 为 openChallenges 中的反例编号。清空后须重新上传复跑件并签认。仅普通文字或自定义格式的质疑无法自动识别。
+6. 在实际交付之前，重新查询并运行 `node scripts/check-ruling.mjs "$ROOM_ID" "$SCOPE" "$PIN" --require-approved`，从标准输入传入同一服务最新的 ah rulings --json。复核者或签署者退出房间会撤销签认。原件丢失使引用失效，复跑件丢失使签认失效。
+
+认证仅能区分服务中的账号和授权角色。同一人持有多枚令牌、管理员代取令牌、用户自行登记人类身份、转抄原件或没有真的复跑，均超出服务可以证明的范围。应核对独立账号归属、复跑日志、原始材料和审批人身份，凭据隔离由部署者保障。该状态记录协作流程，无法替代实名电子签章。
+
 ## 上线前
 
 1. 核对运行中的代码、SQLite 路径和上传根，检查磁盘空间、备份可读性及 Node 版本。保留完整旧代码、独立 CLI 及原服务启动配置，不把凭据包含在发布包。
-2. 先完成离线构建与回环测试。要求 Node 带 node:sqlite，依赖以 server/package-lock.json 为准。运行 npm --prefix server run typecheck、npm --prefix server run build、node --test scripts/check-ruling-test.mjs scripts/ruling-lifecycle-test.mjs、node scripts/memory-rulings-test.mjs。脚本自行建立临时数据库，使用回环 HTTP。
+2. 先完成离线构建与回环测试。要求 Node 带 node:sqlite，依赖以 server/package-lock.json 为准。运行 npm --prefix server run typecheck、npm --prefix server run build、node --test scripts/check-ruling-test.mjs scripts/ruling-lifecycle-test.mjs scripts/ruling-review-test.mjs、node scripts/memory-rulings-test.mjs。
 3. 暂停写流量，正常停止宿主后用 SQLite 备份接口制作一致的库副本，配套复制上传目录，保留受控的服务配置。不得在服务仍写入时只拷主库。备份副本只在隔离环境读，检查 integrity_check、foreign_key_check、房间和消息数量，抽核文件摘要、时间及版本链。
 4. 将完整新 server/dist 与脚本、文档放在新版本目录。线上不运行建房、上传、模拟调度等测试。切换前确认数据库和上传目录指向同一实例，且无同时运行的旧服务。更新服务后在维护窗口内检查健康、只读裁定快照和旧 CLI 兼容性，再开放流量。首次升级不改写历史消息，不自动发布或发送消息。
 5. 既有 CLI 的 --json 完整返回新字段，无需同步升级。文本界面的证据状态需更新 server/bin/ah.mjs 及其 lib 依赖。不要覆盖各运行器的身份、值守游标和模型配置。

@@ -309,6 +309,32 @@ function migrate(d: DatabaseSync): void {
       room_id TEXT NOT NULL, scope TEXT NOT NULL, message_id INTEGER NOT NULL,
       deleted_at INTEGER NOT NULL, PRIMARY KEY(room_id,scope,message_id)
     );
+    CREATE TABLE IF NOT EXISTS ruling_reviews (
+      revision INTEGER PRIMARY KEY AUTOINCREMENT,
+      message_id INTEGER NOT NULL REFERENCES ruling_bindings(message_id) ON DELETE CASCADE,
+      action TEXT NOT NULL CHECK(action IN ('verify','approve','challenge','resolve','revoke')),
+      actor TEXT, actor_created INTEGER, occurred_at INTEGER NOT NULL,
+      challenge_id INTEGER, evidence TEXT NOT NULL DEFAULT '[]'
+    );
+    CREATE INDEX IF NOT EXISTS ruling_review_order ON ruling_reviews(message_id,revision);
+    -- 反例的阻断效果随消息一起落库，删除反例正文不能取消阻断。旧版写入也遵守这一点。
+    CREATE TRIGGER IF NOT EXISTS ruling_challenge AFTER INSERT ON messages
+      WHEN CASE WHEN json_valid(NEW.data) THEN json_extract(NEW.data,'$.kind')='counterexample' ELSE 0 END
+      BEGIN
+        INSERT INTO ruling_reviews(message_id,action,challenge_id,occurred_at)
+        SELECT b.message_id,'challenge',NEW.id,NEW.created_at FROM ruling_bindings b
+          JOIN messages m ON m.id=b.message_id WHERE m.room_id=NEW.room_id
+            AND b.message_id=json_extract(NEW.data,'$.target');
+      END;
+    -- 离开后重新加入也不会恢复曾经的复核或签字。只处理当前签认链涉及的账号。
+    CREATE TRIGGER IF NOT EXISTS ruling_departure AFTER DELETE ON room_members
+      BEGIN
+        INSERT INTO ruling_reviews(message_id,action,occurred_at)
+        SELECT DISTINCT e.message_id,'revoke',CAST(unixepoch('subsec')*1000 AS INTEGER)
+        FROM ruling_reviews e JOIN messages m ON m.id=e.message_id
+        WHERE m.room_id=OLD.room_id AND e.actor=OLD.tag AND e.action IN ('verify','approve')
+          AND NOT EXISTS(SELECT 1 FROM ruling_reviews x WHERE x.message_id=e.message_id AND x.revision>e.revision AND x.action!='approve');
+      END;
     CREATE TRIGGER IF NOT EXISTS ruling_delete_barrier AFTER DELETE ON messages
       WHEN CASE WHEN json_valid(OLD.data) THEN json_extract(OLD.data,'$.kind')='ruling' ELSE 0 END
       BEGIN

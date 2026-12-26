@@ -59,7 +59,7 @@ import {
   requireAdmin,
   assertTag,
 } from './auth.js';
-import { bindRuling, readRulings } from './rulings.js';
+import { bindRuling, readRulings, reviewRuling } from './rulings.js';
 import { isExternalAdapter, loadAdapters, probeAll, probeAllFresh } from './adapters.js';
 import { handleDownload, handleUpload, listRoomFiles, publicFile, purgeRoomFiles, removeFile } from './files.js';
 import { detachFileFromMessages, publicMessage, postMessage, roomMemberTagSet, systemMessage } from './messages.js';
@@ -1026,8 +1026,22 @@ export function buildApiRouter(): Router {
       const scope = typeof req.query.scope === 'string' ? req.query.scope.trim() : '';
       const history = req.query.all === '1' || req.query.all === 'true';
       const view = await readRulings(room, scope, history);
-      requireRoomMember(req, room.id);
+      const before = requireRoomMember(req, room.id);
+      const current = findMember(before.tag);
+      if (!current || current.token_hash!==before.token_hash || current.created_at!==before.created_at ||
+          (!isRoomMember(room.id,before.tag) && current.role!=='admin')) throw new HttpError(403,'房间访问权已变化');
       return view;
+    }),
+  );
+
+  api.post(
+    '/rooms/:room/rulings/:id/review',
+    wrap(async (req) => {
+      const room = resolveRoom(req.params.room);
+      const me = requireRoomMember(req,room.id);
+      const id = Number(req.params.id);
+      if (!Number.isSafeInteger(id) || id<1 || String(id)!==req.params.id) throw new HttpError(400,'裁定编号无效');
+      return reviewRuling(room,id,me,req.body);
     }),
   );
 

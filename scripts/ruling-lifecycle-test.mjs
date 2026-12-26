@@ -92,7 +92,7 @@ test('rulings survive migration, withdrawal, evidence loss and restart',async t=
     db.prepare('VACUUM INTO ?').run(join(legacy,'agenthub.db'));
     const {DatabaseSync}=await import('node:sqlite');
     const prior=new DatabaseSync(join(legacy,'agenthub.db'));
-    prior.exec('DROP TRIGGER ruling_delete_barrier; DROP TRIGGER ruling_room_purge; DROP TABLE ruling_tombstones; DROP TABLE ruling_bindings;');
+    prior.exec('DROP TRIGGER ruling_challenge; DROP TRIGGER ruling_departure; DROP TABLE ruling_reviews; DROP TRIGGER ruling_delete_barrier; DROP TRIGGER ruling_room_purge; DROP TABLE ruling_tombstones; DROP TABLE ruling_bindings;');
     prior.close();
     child(legacy,room,`assert.equal((await read('legacy')).reason,'invalid_status');assert.equal(getDb().prepare('SELECT count(*) AS n FROM ruling_bindings').get().n,0)`);
   });

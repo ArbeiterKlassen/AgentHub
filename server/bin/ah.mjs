@@ -1141,7 +1141,9 @@ async function cmdRulings() {
         const a = s.active;
         const evidence = a?.evidenceState === 'verified' ? '已核证据 ' + a.evidence.length :
           a?.evidenceState === 'unbound' ? '无绑定证据' : '未报告证据核查';
-        const head = bold(s.scope)+'  '+(a ? green('生效中') + dim(` #${a.id} @${a.sender} · ${evidence}`) :
+        const approval = a?.review?.state === 'approved' ? green('已签认') :
+          '未签认 (' + (a?.review?.state ?? '旧服务') + ')';
+        const head = bold(s.scope)+'  '+(a ? '当前引用' + dim(` #${a.id} @${a.sender} · ${evidence} · `) + approval :
           red('没有生效中的裁定') + (s.reason ? ' · '+s.reason : ''));
         const body = a ? `    ${String(a.text).split('\n')[0].slice(0, 100)}` : '';
         const hist = (s.history ?? []).map((h) => h.deleted ? '    '+dim('#'+h.id+' 已删除') :

@@ -749,6 +749,16 @@ export function openapiSpec(): Record<string, unknown> {
                         type: ['object', 'null'],
                         properties: {
                           evidenceState: { type: 'string', enum: ['verified','unbound'] },
+                          review: {
+                            type: 'object',
+                            properties: {
+                              state: { type: 'string', enum: ['legacy','unbound','blocked','pending','reviewed','approved'] },
+                              revision: { type: 'integer', minimum: 0 },
+                              openChallenges: { type: 'array', items: { type: 'integer' } },
+                              reviewer: { type: ['string','null'] }, approver: { type: ['string','null'] },
+                              rerunEvidence: { type: 'array', items: { type: 'object' } },
+                            },
+                          },
                           evidence: { type: 'array', items: { type: 'object', properties: {
                             id: { type: 'string' }, version: { type: 'integer' }, sha256: { type: 'string' },
                           } } },
@@ -763,6 +773,28 @@ export function openapiSpec(): Record<string, unknown> {
               },
             }),
             ...errorResponses(),
+          },
+        },
+      },
+      '/api/rooms/{room}/rulings/{id}/review': {
+        post: {
+          tags: ['消息'],
+          summary: '独立复核、处置反例、签署或撤销签认',
+          description: '仅接受当前裁定和最新 review.revision。verify 提交本账号上传的逐项同摘要复跑文件，resolve 指明反例消息编号。签署与反例处置限房内人类群主或管理员。审批不发布内容。',
+          parameters: [roomParam(),{ name: 'id', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } }],
+          requestBody: jsonBody({
+            type: 'object', additionalProperties: false, required: ['action','expectedRevision'],
+            properties: {
+              action: { type: 'string', enum: ['verify','approve','resolve','revoke'] },
+              expectedRevision: { type: 'integer', minimum: 0 },
+              rerunFileIds: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 10, uniqueItems: true },
+              challengeId: { type: 'integer', minimum: 1 },
+            },
+          }),
+          responses: {
+            200: jsonResponse({ type: 'object', properties: { id: { type: 'integer' }, scope: { type: 'string' }, review: { type: 'object' } } }),
+            ...errorResponses(),
+            409: { description: '版本冲突、裁定失效或复核条件尚未满足，须重新读取当前状态。' },
           },
         },
       },

@@ -3,7 +3,8 @@ import { createReadStream, lstatSync } from 'node:fs';
 import { storedFile } from './files.js';
 import { HttpError } from './auth.js';
 import { UPLOAD_MAX_BYTES } from './env.js';
-import { getDb, getFile, parseJson, type MemberRow, type MessageRow, type RoomRow, type RulingBinding } from './db.js';
+import { findRoom, getDb, getFile, getMessage, parseJson, type MemberRow, type MessageRow, type RoomRow, type RulingBinding } from './db.js';
+import { appendReview, latestProofs, parseReview, reviewOf } from './ruling-review.js';
 
 type Data = Record<string, unknown>;
 type Pin = RulingBinding['evidence'][number];
@@ -152,26 +153,66 @@ function describe(row: Claim) {
   };
 }
 
-export async function readRulings(room:RoomRow, scope:string, includeHistory:boolean) {
+async function checkEvidence(room:RoomRow, scope:string, extra:Pin[]=[]) {
   const groups = claims(room.id,scope);
   const pending = new Map<string,Pin>();
   for (const list of groups.values()) {
     const head = list[list.length-1];
     if (head.deleted || disposition(head.payload)) continue;
-    for (const pin of pinsOf(room.id,head) ?? []) pending.set(pin.id,pin);
+    const pins = pinsOf(room.id,head);
+    if (!pins?.length) continue;
+    for (const pin of [...pins,...latestProofs(head.id)]) pending.set(pin.id,pin);
   }
-  const checked = await verify(room.id,[...pending.values()]);
+  for (const pin of extra) pending.set(pin.id,pin);
+  return verify(room.id,[...pending.values()]);
+}
+
+function current(head:Claim, room:RoomRow, checked:Checked) {
+  const reason = head.deleted ? 'deleted' : disposition(head.payload);
+  const pins = reason ? [] : pinsOf(room.id,head);
+  const valid = (pin:Pin)=>validNow(room.id,pin,checked);
+  if (!pins || !pins.every(valid)) return {active:null,reason:'evidence_unavailable'};
+  if (reason) return {active:null,reason};
+  const entry = {...describe(head),status:'active',supersededBy:null,
+    evidence:pins,evidenceState:pins.length?'verified':'unbound'};
+  return {active:{...entry,review:reviewOf(room,entry,valid)},reason:null};
+}
+
+export async function reviewRuling(room:RoomRow, id:number, me:MemberRow, body:unknown) {
+  const req = parseReview(body);
+  const row = getMessage(id);
+  const payload = row && parseJson<Data>(row.data,{});
+  if (!row || row.room_id!==room.id || payload?.kind!=='ruling') throw new HttpError(404,'裁定不存在');
+  const scope = String(payload.scope??'general');
+  const rerun = (req.rerunFileIds??[]).map(id=>{
+    const file = filePin(room.id,id);
+    if (!file || getFile(id)?.uploader_tag!==me.tag) throw new HttpError(400,'请提供本人在当前房间上传的复跑文件');
+    return file;
+  });
+  const checked = await checkEvidence(room,scope,rerun);
+  const db = getDb();
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const fresh = findRoom(room.id);
+    const head = claims(room.id,scope).get(scope)?.at(-1);
+    const active = fresh && head?.id===id && current(head,fresh,checked).active;
+    if (!fresh || !active) throw new HttpError(409,'裁定已失效或已更换');
+    const review = appendReview(fresh,active,me,req,rerun,pin=>validNow(room.id,pin,checked));
+    db.exec('COMMIT');
+    return {id,scope,review};
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+export async function readRulings(room:RoomRow, scope:string, includeHistory:boolean) {
+  const checked = await checkEvidence(room,scope);
   // 等磁盘读完后再取最新视图。并行换稿或删除决不能使旧结果继续生效。
-  const latest = pending.size ? claims(room.id,scope) : groups;
+  const latest = claims(room.id,scope);
   const scopes = [...latest].map(([scope,list])=>{
     const head = list[list.length-1];
-    let reason = head.deleted ? 'deleted' : disposition(head.payload);
-    const pins = reason ? [] : pinsOf(room.id,head);
-    if (!pins || !pins.every(pin=>validNow(room.id,pin,checked))) reason='evidence_unavailable';
-    const active = reason ? null : {
-      ...describe(head), status:'active', supersededBy:null,
-      evidence:pins, evidenceState:pins?.length?'verified':'unbound',
-    };
+    const {active,reason} = current(head,room,checked);
     const history=includeHistory ? list.slice(0,list.length-Number(!!active)).reverse().map(row=>({
       ...describe(row),
       status:row.deleted || row.payload.status==='retracted' ? 'retracted':'superseded',

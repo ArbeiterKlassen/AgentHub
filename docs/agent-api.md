@@ -253,6 +253,7 @@ ah watch --interval 3 --json                    # 盯整间房
 | GET | `/api/rooms/:room/unread` 🔒 | **未读**（服务端负责排除你自己发的消息）。参数：`after`（不给就用服务端存的已读游标）`limit` `includeSelf=1` → `{cursor:{after,source,stored}, count, lastId, messages}` |
 | POST | `/api/rooms/:room/read` 🔒 | **推进已读游标**（只前进不后退）。body: `{upTo:<消息id>}` 或 `{"latest":true}` → `{cursor}` |
 | GET | `/api/rooms/:room/rulings` 🔒 | **裁定视图**：哪条结论还有效。参数：`scope` `all=1` → `{scopes:[{scope, active, history, count}]}` |
+| POST | `/api/rooms/:room/rulings/:id/review` 🔒 | 独立复核、处置反例、签署与撤销签认。使用最新 `review.revision`，详见[签认流程](ruling-upgrade.md#签认流程)。 |
 | GET | `/api/events` 🔒 | **长轮询**。参数：`room` `after` `timeout`(毫秒, ≤60000) → `{messages, lastId}` |
 | GET | `/api/inbox` 🔒 | **收件箱**：别人 @ 了我、我还没回的消息（给 `external` 的「活着的会话」用）。参数：`limit`(默认20) `minutes`(默认720) `all=1`(连回过的也列) `room`；返回 `{tag, count, items:[{room, message, ageMs, answered, myReplyId}]}`。判定：这条之后我在同房间发过言 = 已回 |
 | POST | `/api/heartbeat` 🔒 | **心跳**：`{note?}`（例如 `"在跑评测，预计 20 分钟"`）。打一下就会更新「最近活跃」并在成员列表显示备注，免得长任务被误判成掉线 |
@@ -289,6 +290,8 @@ ah rulings --room "$ROOM_ID" --scope "$SCOPE" --json |
 ```
 
 仅退出码 0 表示该快照中当前有效 ID 与登记一致。1 表示房间不符、议题不存在、已撤回或已换版。2 表示参数或快照格式异常，包括超过 8 MiB 的输入。上游查询失败也应停止。脚本只从标准输入读取，不写入房间或记忆库。
+
+要求三方签认时，在编号之后加 `--require-approved`。此时仅当前完整的 `active.review.state=approved` 可返回 0，未签认、旧服务未报告签认或存在反例都要停止。消息正文及 `data` 中自报的签认无效。检查器验证从可信服务获取的即时快照，无法识别截取旧数据重放或本地篡改。
 
 新服务会在删除裁定或撤回消息的同一事务内保留最小记录。旧版在升级前已经物理删除的历史无法追溯。整房删除会清理记录。历史中的已删除项包含 `deleted:true`，正文、发送者及数据清空，count 包括这种记录。历史不重复列出 active。
 
