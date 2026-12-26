@@ -277,7 +277,7 @@ ah watch --interval 3 --json                    # 盯整间房
  "data":{"kind":"ruling","scope":"512-threshold","note":"预注册 v2"}}
 ```
 
-同一 `scope` 里最新的那条算 `active`，比它旧的自动 `superseded`；`data.status:"retracted"` 表示主动撤回。
+同一 `scope` 只检查最新一条，旧结论自动过期。新建裁定须使用登录身份，省略 scope 即 general，显式议题须为不含控制字符及首尾空格的 1–256 字字符串。status 可省略或选 active、superseded、retracted。supersededBy 必须为正整数，不能与 active 或 retracted 并用。自定义消息仍按原协议收发。
 `GET /api/rooms/:room/rulings?all=1` 看当前有效的结论与历史。**撤掉最新那条之后这个 scope 就是"没有生效中的结论"，不会自动退回更旧的结论。**
 
 **核对研究报告引用的消息 ID**。在实验登记时保存可信服务、房间 ID、议题和当时的裁定消息 ID。引用前从同一服务重新查询，不要从查询结果中临时挑选 ID。示例在仓库根目录执行，环境变量来自预先登记的清单。
@@ -290,7 +290,13 @@ ah rulings --room "$ROOM_ID" --scope "$SCOPE" --json |
 
 仅退出码 0 表示该快照中当前有效 ID 与登记一致。1 表示房间不符、议题不存在、已撤回或已换版。2 表示参数或快照格式异常，包括超过 8 MiB 的输入。上游查询失败也应停止。脚本只从标准输入读取，不写入房间或记忆库。
 
-撤回靠保留撤回消息生效。**物理删除撤回消息后，更早裁定可能再次成为当前裁定**。此检查不能发现已删除的历史、快照被替换或证据文件失效，也不验证独立复核和审批。需要追溯时应另存审计证据。
+新服务会在删除裁定或撤回消息的同一事务内保留最小记录。旧版在升级前已经物理删除的历史无法追溯。整房删除会清理记录。历史中的已删除项包含 `deleted:true`，正文、发送者及数据清空，count 包括这种记录。历史不重复列出 active。
+
+消息附件、data.evidenceId 和 data.evidenceIds 合并去重后最多 10 个文件。只接受当前房间已上传文件，消息和版本、SHA-256 的绑定同事务写入。每次读取最新候选时，服务端异步复算文件摘要并复查房间及记录。引用附件即纳入核验，普通消息不受此约定影响。
+
+- 有效项带 `active.evidence[{id,sha256,version}]` 及 `active.evidenceState`，verified 表示当前字节匹配，unbound 表示没有绑定证据。旧服务未返回该字段时不得推断已经核验。旧消息没有上传时点的独立签认，复核只依赖现存记录。
+- 无效项返回 `active:null`。scope 上的 reason 包括 deleted、retracted、superseded、evidence_unavailable、invalid_status。重新上传同名文件不会使旧 ID 重新生效。修正时请新发一条引用正确 ID 的裁定。
+- 旧版 CLI 的 --json 保留所有额外字段。只读脚本检查的是该次查询的有效 ID，无权认定快照来源、独立复核或可提交性。大房间建议使用 --scope，复核超过单次预算返回 413，繁忙时返回 503，均需停止引用再重试。
 
 ### 共享文件区
 

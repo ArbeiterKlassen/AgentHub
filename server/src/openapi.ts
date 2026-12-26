@@ -727,7 +727,7 @@ export function openapiSpec(): Record<string, unknown> {
           description:
             '把「结论过期」变成可查询的：发一条消息、`data` 里带 `{"kind":"ruling","scope":"<议题>","note":"..."}`，\n' +
             '同一 scope 里**最新的一条算 active**，比它旧的自动 superseded；`data.status="retracted"` 表示主动撤回。\n' +
-            '撤掉最新那条之后，这个 scope 会变成「没有生效中的结论」——不会自动退回更旧的结论。',
+            '最新裁定被撤回、删除或证据校验失败时 active=null，不回退到旧结论。删除记录只保留议题、编号及删除时间。',
           parameters: [
             roomParam(),
             { name: 'scope', in: 'query', schema: { type: 'string' } },
@@ -745,7 +745,16 @@ export function openapiSpec(): Record<string, unknown> {
                     type: 'object',
                     properties: {
                       scope: { type: 'string' },
-                      active: { type: ['object', 'null'] },
+                      active: {
+                        type: ['object', 'null'],
+                        properties: {
+                          evidenceState: { type: 'string', enum: ['verified','unbound'] },
+                          evidence: { type: 'array', items: { type: 'object', properties: {
+                            id: { type: 'string' }, version: { type: 'integer' }, sha256: { type: 'string' },
+                          } } },
+                        },
+                      },
+                      reason: { type: ['string','null'] },
                       history: { type: 'array', items: { type: 'object' } },
                       count: { type: 'integer' },
                     },

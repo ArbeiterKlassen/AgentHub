@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // ah rulings --room "$ROOM" --scope "$SCOPE" --json | node scripts/check-ruling.mjs "$ROOM_ID" "$SCOPE" "$PIN"
 // 用实验登记时保存的房间 ID、议题和裁定消息 ID 对照刚查询的视图。
-// 0 当前仍有效，1 无匹配的生效裁定，2 输入异常。仅检查快照，无法识别被物理删除的撤回记录。
+// 0 当前仍有效，1 无匹配的生效裁定，2 输入异常。仅检查快照，无法识别旧版已丢失的记录。
 import { TextDecoder } from 'node:util';
 
 // A filtered --json response is small. Fail closed on unexpected exports or a broken pipe.
@@ -40,6 +40,13 @@ function check(view, room, scope, pin) {
     }
   }
   if (active === null) return 'no-active-ruling';
+  if (byScope.get(scope).reason != null || active?.deleted === true) return 'invalid-view';
+  if (active?.evidenceState !== undefined) {
+    if (!Array.isArray(active.evidence) ||
+        active.evidenceState !== (active.evidence.length ? 'verified' : 'unbound') ||
+        active.evidence.some(f => typeof f?.id !== 'string' || !f.id || !/^[a-f0-9]{64}$/.test(f.sha256) ||
+          !Number.isSafeInteger(f.version) || f.version < 1)) return 'invalid-view';
+  }
   if (active?.scope !== scope || active.status !== 'active' || !Number.isSafeInteger(active.id) ||
       active.id <= 0 || active.data?.kind !== 'ruling' || (active.data.scope ?? 'general') !== scope ||
       (active.data.status !== undefined && active.data.status !== 'active') ||

@@ -297,6 +297,30 @@ function migrate(d: DatabaseSync): void {
   if (!roomCols.some((c) => c.name === 'group_id')) {
     d.exec('ALTER TABLE rooms ADD COLUMN group_id TEXT');
   }
+
+  // 旧消息不补造签认或附件快照。撤掉正文后只保留最小的排序屏障，整房删除时一起清理。
+  d.exec(`
+    CREATE TABLE IF NOT EXISTS ruling_bindings (
+      message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+      actor TEXT NOT NULL, actor_created INTEGER NOT NULL,
+      evidence TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS ruling_tombstones (
+      room_id TEXT NOT NULL, scope TEXT NOT NULL, message_id INTEGER NOT NULL,
+      deleted_at INTEGER NOT NULL, PRIMARY KEY(room_id,scope,message_id)
+    );
+    CREATE TRIGGER IF NOT EXISTS ruling_delete_barrier AFTER DELETE ON messages
+      WHEN CASE WHEN json_valid(OLD.data) THEN json_extract(OLD.data,'$.kind')='ruling' ELSE 0 END
+      BEGIN
+        INSERT OR IGNORE INTO ruling_tombstones(room_id,scope,message_id,deleted_at)
+        VALUES(OLD.room_id,COALESCE(CAST(json_extract(OLD.data,'$.scope') AS TEXT),'general'),
+               OLD.id,CAST(unixepoch('subsec')*1000 AS INTEGER));
+      END;
+    CREATE TRIGGER IF NOT EXISTS ruling_room_purge AFTER DELETE ON rooms
+      BEGIN
+        DELETE FROM ruling_tombstones WHERE room_id=OLD.id;
+      END;
+  `);
 }
 
 /** 邀请码字符集：去掉 0/O/1/I 这些看起来像的，方便手输 */
@@ -611,22 +635,31 @@ export function maxMessageId(roomId: string): number {
   return Number(row?.n ?? 0) || 0;
 }
 
-/**
- * 房间里的「裁定」（ruling）：带 data.kind='ruling' 的消息。
- *
- * 存在理由（反馈里那条最贵的事故）：一条结论被证伪、在别处改过了，
- * 但某个脚本/文案里还印着旧结论，没人回来追。数算错会被自检抓住，**文案过期不会**。
- * 所以让"哪条结论还有效"变成可查询的：同一 scope 里最新的那条算 active，其余自动 superseded。
- */
-export function listRulingMessages(roomId: string): MessageRow[] {
-  return getDb()
-    .prepare("SELECT * FROM messages WHERE room_id = ? AND data LIKE '%\"kind\"%' ORDER BY id ASC")
-    .all(roomId) as unknown as MessageRow[];
-}
-
 /* ------------------------------ messages ------------------------------- */
 
-export function insertMessage(row: Omit<MessageRow, 'id'>): MessageRow {
+export interface RulingBinding {
+  actor: string;
+  actorCreated: number;
+  evidence: Array<{id: string; sha256: string; version: number}>;
+}
+
+export function insertMessage(row: Omit<MessageRow, 'id'>, binding?: RulingBinding): MessageRow {
+  if (!binding) return insertMessageOnly(row);
+  const d = getDb();
+  d.exec('SAVEPOINT ruling_insert');
+  try {
+    const saved = insertMessageOnly(row);
+    d.prepare('INSERT INTO ruling_bindings(message_id,actor,actor_created,evidence) VALUES(?,?,?,?)')
+      .run(saved.id, binding.actor, binding.actorCreated, JSON.stringify(binding.evidence));
+    d.exec('RELEASE ruling_insert');
+    return saved;
+  } catch (error) {
+    d.exec('ROLLBACK TO ruling_insert; RELEASE ruling_insert');
+    throw error;
+  }
+}
+
+function insertMessageOnly(row: Omit<MessageRow, 'id'>): MessageRow {
   const res = getDb()
     .prepare(
       `INSERT INTO messages

@@ -94,10 +94,14 @@ test('pinned ruling through API → ah → check-ruling', async (t) => {
   const withdrawal = await post({ kind: 'ruling', scope, status: 'retracted', evidence: counter });
   expect(await read(), v1, 1, 'no-active-ruling');
   expect(await read(), v2, 1, 'no-active-ruling');
-  // Physical deletion differs from retraction. Only delete this fixture's own synthetic message.
+  // Physical deletion retains a minimal tombstone, never a copy of the deleted text.
   await api(messages + '/' + withdrawal, undefined, 'DELETE');
-  assert.equal(JSON.parse(await read()).scopes[0].active.id, v2);
-  t.diagnostic('baseline: deleting the withdrawal exposes v2 again');
-  const typo = await post({ kind: 'ruling', scope, status: 'retractd' });
-  expect(await read(), typo, 2, 'invalid-view');
+  const after = await read(true);
+  expect(after, v2, 1, 'no-active-ruling');
+  const item = JSON.parse(after).scopes[0];
+  assert.equal(item.history[0].deleted,true);
+  assert.equal(item.history[0].text,'');
+  assert.equal(item.history.length,3);
+  await assert.rejects(post({kind:'ruling',scope,status:'retractd'}), /returned 400/);
+  expect(await read(), v2, 1, 'no-active-ruling');
 });

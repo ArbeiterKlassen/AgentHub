@@ -20,6 +20,7 @@ import {
 } from './db.js';
 import { getAdapter, isExternalAdapter, type AdapterPreset } from './adapters.js';
 import { runAdapter } from './agentRunner.js';
+import { storedFile } from './files.js';
 import {
   buildAgentPrompt,
   buildDiscussionPrompt,
@@ -322,10 +323,11 @@ function imagesOfMessage(row: MessageRow | null): Array<{ path: string; name: st
   const out: Array<{ path: string; name: string }> = [];
   for (const id of ids) {
     const file = getFile(id);
-    if (!file) continue;
+    if (!file || file.room_id !== row.room_id) continue;
     const isImage = file.mime?.startsWith('image/') || IMAGE_EXT_RE.test(file.name);
     if (!isImage) continue;
-    out.push({ path: file.stored_path, name: file.name });
+    const path = storedFile(file);
+    if (path) out.push({ path, name: file.name });
   }
   return out;
 }

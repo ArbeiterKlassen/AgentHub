@@ -12,6 +12,7 @@ import {
   updateMessageText,
   type MemberRow,
   type MessageRow,
+  type RulingBinding,
 } from './db.js';
 import { HttpError } from './auth.js';
 import { broadcast } from './hub.js';
@@ -29,6 +30,8 @@ export interface PostMessageInput {
   meta?: Record<string, unknown>;
   /** 结构化载荷（任意 JSON 对象）：给机器读的部分放这儿，别让人从散文里抠数 */
   data?: Record<string, unknown>;
+  /** 由已认证的消息入口产生，不能从正文、meta 或 data 获取。 */
+  rulingBinding?: RulingBinding;
   /** 已知的成员 tag 集合，用于把 @xxx 收敛成真实成员 */
   knownTags?: Set<string>;
 }
@@ -87,7 +90,7 @@ export function postMessage(input: PostMessageInput): MessageRow {
     data: JSON.stringify(data),
     created_at: now(),
   };
-  const saved = insertMessage(row);
+  const saved = insertMessage(row, input.rulingBinding);
   broadcast({
     type: 'message',
     roomId: input.roomId,

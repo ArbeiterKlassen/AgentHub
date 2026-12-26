@@ -1139,9 +1139,13 @@ async function cmdRulings() {
     res.scopes
       .map((s) => {
         const a = s.active;
-        const head = `${bold(s.scope)}  ${a ? green('生效中') + dim(` #${a.id} @${a.sender}`) : red('没有生效中的裁定')}`;
+        const evidence = a?.evidenceState === 'verified' ? '已核证据 ' + a.evidence.length :
+          a?.evidenceState === 'unbound' ? '无绑定证据' : '未报告证据核查';
+        const head = bold(s.scope)+'  '+(a ? green('生效中') + dim(` #${a.id} @${a.sender} · ${evidence}`) :
+          red('没有生效中的裁定') + (s.reason ? ' · '+s.reason : ''));
         const body = a ? `    ${String(a.text).split('\n')[0].slice(0, 100)}` : '';
-        const hist = (s.history ?? []).map((h) => `    ${dim(`#${h.id} ${h.status}${h.supersededBy ? ` → #${h.supersededBy}` : ''} @${h.sender}`)}`);
+        const hist = (s.history ?? []).map((h) => h.deleted ? '    '+dim('#'+h.id+' 已删除') :
+          `    ${dim(`#${h.id} ${h.status}${h.supersededBy ? ` → #${h.supersededBy}` : ''} @${h.sender}`)}`);
         return [head, body, ...hist].filter(Boolean).join('\n');
       })
       .join('\n\n'),

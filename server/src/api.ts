@@ -21,7 +21,6 @@ import {
   listMembers,
   listMentionsFor,
   listMessages,
-  listRulingMessages,
   listRooms,
   listRoomGroups,
   listRoomsInGroup,
@@ -60,6 +59,7 @@ import {
   requireAdmin,
   assertTag,
 } from './auth.js';
+import { bindRuling, readRulings } from './rulings.js';
 import { isExternalAdapter, loadAdapters, probeAll, probeAllFresh } from './adapters.js';
 import { handleDownload, handleUpload, listRoomFiles, publicFile, purgeRoomFiles, removeFile } from './files.js';
 import { detachFileFromMessages, publicMessage, postMessage, roomMemberTagSet, systemMessage } from './messages.js';
@@ -1016,71 +1016,18 @@ export function buildApiRouter(): Router {
   );
 
   /**
-   * 裁定（ruling）视图：GET /api/rooms/:room/rulings?scope=&all=1
-   *
-   * 约定：想发布一条结论，就发一条普通消息、把结论放 data 里：
-   *   {"text":"判据：过门 ⇒ 定 512（已作废）","data":{"kind":"ruling","scope":"512-threshold","status":"active","note":"..."}}
-   * 同一个 scope 里**最新的那条算 active**，比它旧的自动标成 superseded（也可以在 data 里
-   * 显式写 `supersededBy` 指定被谁取代）。这样"哪条结论还有效"是可查询的，而不是靠人记得。
+   * 裁定快照。附件复验异步执行，返回前再检查房间访问权。
    */
   api.get(
     '/rooms/:room/rulings',
-    wrap((req) => {
+    wrap(async (req) => {
       const room = resolveRoom(req.params.room);
       requireRoomMember(req, room.id);
-      const scopeFilter = typeof req.query.scope === 'string' && req.query.scope.trim() ? req.query.scope.trim() : '';
-      const includeHistory = req.query.all === '1' || req.query.all === 'true';
-      const rulings = listRulingMessages(room.id)
-        .map((row) => {
-          const data = parseJson<Record<string, unknown>>(row.data, {});
-          if (data.kind !== 'ruling') return null;
-          const scope = String(data.scope ?? 'general');
-          return {
-            id: row.id,
-            scope,
-            sender: row.sender_tag,
-            text: row.text,
-            note: typeof data.note === 'string' ? data.note : null,
-            explicitStatus: typeof data.status === 'string' ? data.status : null,
-            explicitSupersededBy: Number.isFinite(Number(data.supersededBy)) ? Number(data.supersededBy) : null,
-            createdAt: row.created_at,
-            data,
-          };
-        })
-        .filter((r): r is NonNullable<typeof r> => Boolean(r))
-        .filter((r) => !scopeFilter || r.scope === scopeFilter);
-
-      const byScope = new Map<string, typeof rulings>();
-      for (const r of rulings) {
-        const list = byScope.get(r.scope) ?? [];
-        list.push(r);
-        byScope.set(r.scope, list);
-      }
-      const scopes = [...byScope.entries()].map(([scope, list]) => {
-        const sorted = [...list].sort((a, b) => a.id - b.id);
-        const newest = sorted[sorted.length - 1];
-        const items = sorted.map((r) => {
-          const explicitGone = r.explicitStatus === 'superseded' || r.explicitStatus === 'retracted';
-          const superseded = explicitGone || r.id !== newest.id;
-          return {
-            ...r,
-            status: superseded ? (r.explicitStatus === 'retracted' ? 'retracted' : 'superseded') : 'active',
-            supersededBy: r.explicitSupersededBy ?? (r.id === newest.id ? null : newest.id),
-          };
-        });
-        return {
-          scope,
-          active: items.find((r) => r.status === 'active') ?? null,
-          history: includeHistory ? items.filter((r) => r.status !== 'active').reverse() : undefined,
-          count: items.length,
-        };
-      });
-      return {
-        room: { id: room.id, name: room.name },
-        scopes,
-        count: rulings.length,
-        hint: '发布/作废结论 = 发一条消息，data 里带 {kind:"ruling", scope, status?, supersededBy?}',
-      };
+      const scope = typeof req.query.scope === 'string' ? req.query.scope.trim() : '';
+      const history = req.query.all === '1' || req.query.all === 'true';
+      const view = await readRulings(room, scope, history);
+      requireRoomMember(req, room.id);
+      return view;
     }),
   );
 
@@ -1167,6 +1114,8 @@ export function buildApiRouter(): Router {
         sender = target;
       }
 
+      const data = JSON.parse(dataJson) as Record<string, unknown>;
+      const rulingBinding = data.kind === 'ruling' ? bindRuling(room.id, me, sender, data, body.files) : undefined;
       const row = postMessage({
         roomId: room.id,
         sender,
@@ -1176,7 +1125,8 @@ export function buildApiRouter(): Router {
         chainId: body.chainId ?? null,
         hop: Number.isFinite(body.hop) ? Number(body.hop) : 0,
         meta: { ...(body.meta ?? {}), ...(command ? { command: true, noRoute: true } : {}) },
-        data: JSON.parse(dataJson) as Record<string, unknown>,
+        data,
+        rulingBinding,
       });
 
       let commandResult: Record<string, unknown> | null = null;
@@ -1472,6 +1422,7 @@ export function buildApiRouter(): Router {
             `（文件按实例存放，换地址/换端口就会找不到），以及它属于你有权限访问的房间。`,
         );
       }
+      requireRoomMember(req, row.room_id);
       if (row.uploader_tag !== me.tag && me.role !== 'admin') throw new HttpError(403, '只能删除自己上传的文件');
       const removed = removeFile(row.id);
       // 删掉文件本身之后，聊天里那条「📎 上传了文件 X」会把附件引用摘掉，避免点开是 404

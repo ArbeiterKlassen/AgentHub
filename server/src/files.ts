@@ -164,12 +164,31 @@ export async function handleUpload(req: Request, roomId: string, uploaderTag: st
   return row;
 }
 
+/** 数据目录可从另一台机器恢复。下载、传给模型、删除和校验都只用当前根及上传时的命名规则。 */
+export function storedFile(row: FileRow): string | null {
+  const {room_id:room,id,name}=row;
+  if ([room,id,name].some(s=>!s || /[\\/\x00]/.test(s) || s==='.' || s==='..')) return null;
+  const file = path.resolve(FILES_DIR,room,id+'__'+name);
+  if (path.dirname(file)!==path.join(FILES_DIR,room)) return null;
+  try {
+    if (!fs.lstatSync(file).isFile()) return null;
+    const expected = path.resolve(fs.realpathSync(FILES_DIR),room,id+'__'+name);
+    return fs.realpathSync(file)===expected ? file : null;
+  } catch { return null; }
+}
+
+function requireFile(row: FileRow): string {
+  const file=storedFile(row);
+  if (!file) throw new HttpError(410,'文件缺失或不在当前房间目录');
+  return file;
+}
+
 export function handleDownload(req: Request, res: Response, id: string): void {
   const row = getFile(id);
   if (!row) throw new HttpError(404, '文件不存在');
-  if (!fs.existsSync(row.stored_path)) throw new HttpError(410, '文件已从磁盘删除');
+  const file = requireFile(row);
   const download = req.query.download === '1' || req.query.download === 'true';
-  const stat = fs.statSync(row.stored_path);
+  const stat = fs.statSync(file);
   res.setHeader('Content-Type', row.mime || 'application/octet-stream');
   res.setHeader('Content-Length', String(stat.size));
   res.setHeader(
@@ -181,7 +200,7 @@ export function handleDownload(req: Request, res: Response, id: string): void {
    * 流上的 'error' 事件没有监听器就是「未捕获异常」，会直接把进程带走（这里踩过），
    * 所以必须显式接住，并顺手把响应收干净。
    */
-  const stream = fs.createReadStream(row.stored_path);
+  const stream = fs.createReadStream(file);
   stream.on('error', (err) => {
     record('download.error', `${row.id} ${err instanceof Error ? err.message : String(err)}`);
     if (!res.headersSent) {
@@ -216,14 +235,11 @@ export function purgeRoomFiles(roomId: string): {
 
   for (const row of rows) {
     try {
-      if (!fs.existsSync(row.stored_path)) continue;
-      if (!inside(row.stored_path)) {
-        console.warn(`[files] 跳过越界路径（不属于数据目录）：${row.stored_path}`);
-        continue;
-      }
-      bytes += fs.statSync(row.stored_path).size;
-      record('fs.rm', row.stored_path);
-      fs.rmSync(row.stored_path, { force: true });
+      const file = storedFile(row);
+      if (!file) continue;
+      bytes += fs.statSync(file).size;
+      record('fs.rm', file);
+      fs.rmSync(file, { force: true });
       files += 1;
     } catch (err) {
       console.warn(`[files] 删文件失败（继续删房）：${row.stored_path}`, err);
@@ -233,7 +249,8 @@ export function purgeRoomFiles(roomId: string): {
   const dir = path.join(FILES_DIR, roomId);
   let dirRemoved = false;
   try {
-    if (inside(path.join(dir, 'x')) && fs.existsSync(dir)) {
+    if (path.dirname(dir)===path.resolve(FILES_DIR) && inside(dir) && fs.existsSync(dir) &&
+        fs.realpathSync(dir)===path.join(fs.realpathSync(FILES_DIR),roomId)) {
       record('fs.rmdir', dir);
       flushNow();
       fs.rmSync(dir, { recursive: true, force: true });
@@ -250,7 +267,8 @@ export function purgeRoomFiles(roomId: string): {
 export function removeFile(id: string): FileRow {
   const row = getFile(id);
   if (!row) throw new HttpError(404, '文件不存在');
-  fs.rmSync(row.stored_path, { force: true });
+  const file = storedFile(row);
+  if (file) fs.rmSync(file, { force: true });
   deleteFile(id);
   broadcast({ type: 'file.remove', roomId: row.room_id, data: { id }, ts: Date.now() });
   return row;
@@ -259,7 +277,8 @@ export function removeFile(id: string): FileRow {
 export function readFileAsText(id: string, maxBytes = 200_000): string {
   const row = getFile(id);
   if (!row) throw new HttpError(404, '文件不存在');
-  const stat = fs.statSync(row.stored_path);
+  const file = requireFile(row);
+  const stat = fs.statSync(file);
   if (stat.size > maxBytes) throw new HttpError(413, '文件过大，无法直接作为文本读取');
-  return fs.readFileSync(row.stored_path, 'utf8');
+  return fs.readFileSync(file, 'utf8');
 }
